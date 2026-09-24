@@ -1,0 +1,23 @@
+# 编译产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# 调试文件
+debug.txt
+out.txt
+build_err.txt
+
+# 私有数据（登录态、日志）
+data/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Go 工作目录
+go.work
+go.work.sum
