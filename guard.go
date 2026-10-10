@@ -1,34 +1,49 @@
 package main
 
+// guard.go：反封禁节奏（随机等待，无固定长停）。区间由配置驱动。
+
 import (
 	"math/rand"
 	"time"
 )
 
-// Guard 反封禁节奏：随机等待，无固定长停。
+// Guard 随机等待节奏。
 type Guard struct {
-	pageLo, pageHi   float64
-	lightLo, lightHi float64
-	inputLo, inputHi float64
-	commLo, commHi   float64
+	page, light, input, comm [2]float64
 }
 
-func NewGuard() *Guard {
+// NewGuard 从配置构造 Guard。
+func NewGuard(c *Cfg) *Guard {
+	gc := c.Guard
 	return &Guard{
-		pageLo: 5, pageHi: 9,
-		lightLo: 1, lightHi: 3,
-		inputLo: 2, inputHi: 4,
-		commLo: 3, commHi: 6,
+		page:  gc.PageLoadWait,
+		light: gc.LightWait,
+		input: gc.InputWait,
+		comm:  gc.CommWait,
 	}
 }
 
-func (g *Guard) sleepRange(lo, hi float64) {
+func (g *Guard) sleepRange(r [2]float64) {
+	lo, hi := r[0], r[1]
+	if hi <= lo {
+		time.Sleep(time.Duration(lo * float64(time.Second)))
+		return
+	}
 	d := lo + rand.Float64()*(hi-lo)
 	time.Sleep(time.Duration(d * float64(time.Second)))
 }
 
-func (g *Guard) LightPause()  { g.sleepRange(g.lightLo, g.lightHi) }
-func (g *Guard) InputPause() { g.sleepRange(g.inputLo, g.inputHi) }
-func (g *Guard) PagePause()  { g.sleepRange(g.pageLo, g.pageHi) }
-func (g *Guard) CommPause()   { g.sleepRange(g.commLo, g.commHi) }
-func (g *Guard) Custom(lo, hi float64) { g.sleepRange(lo, hi) }
+// LightPause 轻操作后短等。
+func (g *Guard) LightPause() { g.sleepRange(g.light) }
+
+// InputPause 输入后等待。
+func (g *Guard) InputPause() { g.sleepRange(g.input) }
+
+// PagePause 页面加载/翻页后等待。
+func (g *Guard) PagePause() { g.sleepRange(g.page) }
+
+// CommPause 触达/索要后等待。
+func (g *Guard) CommPause() { g.sleepRange(g.comm) }
+
+// Custom 自定义区间等待。
+func (g *Guard) Custom(lo, hi float64) { g.sleepRange([2]float64{lo, hi}) }

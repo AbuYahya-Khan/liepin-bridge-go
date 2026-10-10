@@ -1,7 +1,8 @@
 package main
 
+// browser.go：通过 Edge 调试端口的 HTTP 接口做 tab 管理，并在需要时建立 CDP 连接。
+
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,15 +11,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/gobwas/ws"
-	"github.com/gobwas/ws/wsutil"
 )
 
-const debugPort = 9333
-
+// cdpTab /json 接口返回的目标信息。
 type cdpTab struct {
 	ID                   string `json:"id"`
 	Type                 string `json:"type"`
@@ -27,36 +23,25 @@ type cdpTab struct {
 	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 }
 
+// Browser 调试端口句柄。
 type Browser struct {
-	mu sync.Mutex
+	port int
 }
 
-type Tab struct {
-	id   string
-	ws   wsnetConn
-	mu   sync.Mutex
-	next int64
-}
-
-type wsnetConn struct {
-	conn interface {
-		io.ReadWriteCloser
-		SetReadDeadline(t time.Time) error
-	}
-}
-
-func connectBrowser() *Browser {
-	// 简单探活
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", debugPort))
+func connectBrowser(port int) *Browser {
+	cl := &http.Client{Timeout: 3 * time.Second}
+	resp, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
 	if err != nil {
-		needHuman("login", "连不上 Edge 调试端口 9333：请先运行 启动浏览器.bat")
+		needHuman("login", fmt.Sprintf("连不上 Edge 调试端口 %d：请先运行 启动浏览器.bat", port))
 	}
+	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
-	return &Browser{}
+	return &Browser{port: port}
 }
 
 func (b *Browser) listTabs() []cdpTab {
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json", debugPort))
+	cl := &http.Client{Timeout: 5 * time.Second}
+	resp, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d/json", b.port))
 	if err != nil {
 		return nil
 	}
@@ -66,7 +51,9 @@ func (b *Browser) listTabs() []cdpTab {
 	json.Unmarshal(body, &tabs)
 	var out []cdpTab
 	for _, t := range tabs {
-		if t.Type == "page" && !strings.HasPrefix(t.URL, "devtools://") {
+		if t.Type == "page" &&
+			!strings.HasPrefix(t.URL, "devtools://") &&
+			!strings.HasPrefix(t.URL, "edge://") {
 			out = append(out, t)
 		}
 	}
@@ -83,123 +70,76 @@ func (b *Browser) findTab(urlPart string) *cdpTab {
 	return nil
 }
 
-func (b *Browser) attachTab(t cdpTab) *Tab {
-	conn, _, _, err := ws.Dial(context.Background(), t.WebSocketDebuggerURL)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[ws dial error] %s: %v\n", t.WebSocketDebuggerURL, err)
-		emit(false, nil, "WebSocket 连接失败: "+err.Error(), 1)
-	}
-	return &Tab{id: t.ID, ws: wsnetConn{conn: conn}}
-}
-
-func (b *Browser) openTab(url string) *Tab {
-	http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/new?%s", debugPort, url))
-	time.Sleep(4 * time.Second)
-	for _, t := range b.listTabs() {
-		if strings.Contains(t.URL, url[:25]) {
-			return b.attachTab(t)
-		}
-	}
-	tabs := b.listTabs()
-	if n := len(tabs); n > 0 {
-		return b.attachTab(tabs[n-1])
+// attachFound 找到并连接包含 urlPart 的标签；找不到返回 nil。
+func (b *Browser) attachFound(urlPart string) *Tab {
+	if t := b.findTab(urlPart); t != nil {
+		return dialTab(*t)
 	}
 	return nil
 }
 
+func (b *Browser) createOnce(method, targetURL string) {
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/json/new?%s", b.port, targetURL)
+	req, _ := http.NewRequest(method, endpoint, nil)
+	cl := &http.Client{Timeout: 6 * time.Second}
+	if resp, err := cl.Do(req); err == nil {
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+}
+
+func (b *Browser) pollTab(key string, within time.Duration) *cdpTab {
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if t := b.findTab(key); t != nil {
+			return t
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return nil
+}
+
+func (b *Browser) ready(t *cdpTab) *Tab {
+	tab := dialTab(*t)
+	tab.WaitFor(`return document.readyState==="complete" && !!document.body;`, 15*time.Second)
+	return tab
+}
+
+// openTab 打开 targetURL；key 为该页稳定的 URL 子串（如 rid / "search/getConditionItem"）。
+// 已存在则复用；GET 不生效时回退 PUT；最终兜底连接最后一个标签。
+func (b *Browser) openTab(targetURL, key string) *Tab {
+	if key == "" {
+		key = targetURL
+	}
+	if t := b.findTab(key); t != nil {
+		return b.ready(t)
+	}
+	b.createOnce("GET", targetURL)
+	if t := b.pollTab(key, 8*time.Second); t != nil {
+		return b.ready(t)
+	}
+	b.createOnce("PUT", targetURL)
+	if t := b.pollTab(key, 8*time.Second); t != nil {
+		return b.ready(t)
+	}
+	if tabs := b.listTabs(); len(tabs) > 0 {
+		return b.ready(&tabs[len(tabs)-1])
+	}
+	emit(false, nil, "无法打开标签: "+targetURL, 1)
+	return nil
+}
+
+// closeTab 关闭指定 id 的标签。
 func (b *Browser) closeTab(id string) {
-	http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/close/%s", debugPort, id))
-}
-
-// cdpRequest / cdpResponse
-type cdpReq struct {
-	ID     int64       `json:"id"`
-	Method string      `json:"method"`
-	Params interface{} `json:"params,omitempty"`
-}
-
-type cdpResp struct {
-	ID     int64           `json:"id"`
-	Result json.RawMessage `json:"result"`
-	Error  *struct {
-		Message string `json:"message"`
-	} `json:"error"`
-}
-
-func (t *Tab) call(method string, params interface{}) json.RawMessage {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.next++
-	id := t.next
-	req := cdpReq{ID: id, Method: method, Params: params}
-	b, _ := json.Marshal(req)
-	if err := wsutil.WriteClientText(t.ws.conn, b); err != nil {
-		return json.RawMessage("null")
-	}
-	// 读响应（带超时）
-	deadline := time.Now().Add(15 * time.Second)
-	t.ws.conn.SetReadDeadline(deadline)
-	for {
-		msg, err := wsutil.ReadClientText(t.ws.conn)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "[cdp read error] %v\n", err)
-			return json.RawMessage("null")
-		}
-		var resp cdpResp
-		if json.Unmarshal(msg, &resp) != nil {
-			continue
-		}
-		if resp.ID == id {
-			if resp.Error != nil {
-				return json.RawMessage("null")
-			}
-			return resp.Result
-		}
+	cl := &http.Client{Timeout: 5 * time.Second}
+	resp, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d/json/close/%s", b.port, id))
+	if err == nil {
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
 	}
 }
 
-func (t *Tab) eval(js string) json.RawMessage {
-	fullJS := "(function(){" + js + "})();"
-	params := map[string]interface{}{
-		"expression":    fullJS,
-		"returnByValue": true,
-	}
-	res := t.call("Runtime.evaluate", params)
-	// CDP 返回: {"result":{"result":{"type":"...","value":...}}}
-	var wrapped struct {
-		Result struct {
-			Value json.RawMessage `json:"value"`
-		} `json:"result"`
-	}
-	json.Unmarshal(res, &wrapped)
-	if wrapped.Result.Value != nil {
-		return wrapped.Result.Value
-	}
-	return json.RawMessage("null")
-}
-
-func (t *Tab) evalStr(js string) string {
-	raw := t.eval(js)
-	var s string
-	json.Unmarshal(raw, &s)
-	return s
-}
-
-func (t *Tab) evalBool(js string) bool {
-	raw := t.eval(js)
-	var b bool
-	json.Unmarshal(raw, &b)
-	return b
-}
-
-func (t *Tab) tabID() string { return t.id }
-
-func (t *Tab) url() string {
-	raw := t.eval(`return location.href;`)
-	var u string
-	json.Unmarshal(raw, &u)
-	return u
-}
+// ---------------- 状态判定
 
 func checkState(u string) string {
 	if strings.Contains(u, "safe.liepin.com") {
@@ -214,9 +154,9 @@ func checkState(u string) string {
 	return "ok"
 }
 
+// requireState 校验标签当前状态，异常即按退出码 2 处理。
 func requireState(t *Tab) {
-	u := t.url()
-	st := checkState(u)
+	st := checkState(t.Url())
 	switch st {
 	case "captcha":
 		needHuman("captcha", "跳到验证码页，需手动验证")
@@ -226,6 +166,31 @@ func requireState(t *Tab) {
 		needHuman("blank", "页面被清空，需重新导航")
 	}
 }
+
+// ---------------- 出错截图
+
+// screenshot 优先对猎聘页截图，写入 data/logs，返回路径；失败返回空串。
+func (b *Browser) screenshot(l *Layout, name string) string {
+	tabs := b.listTabs()
+	if len(tabs) == 0 {
+		return ""
+	}
+	pick := &tabs[0]
+	for i := range tabs {
+		if strings.Contains(tabs[i].URL, "liepin.com") {
+			pick = &tabs[i]
+			break
+		}
+	}
+	tab := dialTab(*pick)
+	fn := filepath.Join(l.Data("logs"), fmt.Sprintf("%s_%d.png", name, time.Now().Unix()))
+	if err := tab.Screenshot(fn); err != nil {
+		return ""
+	}
+	return fn
+}
+
+// ---------------- 启动 Edge
 
 func edgePath() string {
 	for _, p := range []string{
@@ -248,6 +213,8 @@ func launchEdge() {
 		"--no-first-run",
 		"--no-default-browser-check",
 		"https://h.liepin.com")
-	cmd.Start()
+	if err := cmd.Start(); err != nil {
+		emit(false, nil, "启动 Edge 失败: "+err.Error(), 1)
+	}
 	fmt.Println("Edge started on port 9333")
 }
