@@ -1,6 +1,6 @@
 package main
 
-// ops_filters.go：搜索页完整筛选条件，移植自 Python search.py 的 apply_filters。
+// ops_filters.go：搜索页完整筛选条件。
 // 尽力而为，返回失败项清单与调试信息；未传的条件不设置。
 
 import (

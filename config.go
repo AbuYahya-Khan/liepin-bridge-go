@@ -1,7 +1,7 @@
 package main
 
 // config.go：配置与目录布局。
-// 默认值内置（与 Python 版 config/defaults.json 一致），可被 data/local.settings.json 覆盖；
+// 默认值内置，可被 data/local.settings.json 覆盖出现的字段；
 // 私有数据统一放在 <base>/data 下。
 
 import (
@@ -16,17 +16,13 @@ const defaultsJSON = `{
     "browser_path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
     "debug_port": 9333,
     "profile_dir": "profiles/liepin-profile",
-    "home_url": "https://h.liepin.com/search/getConditionItem",
-    "new_tab_wait": [6, 10]
+    "home_url": "https://h.liepin.com"
   },
   "guard": {
-    "hourly_soft_limit": 20,
-    "use_real_mouse": true,
     "page_load_wait": [5, 9],
     "light_wait": [1, 3],
     "input_wait": [2, 4],
-    "comm_wait": [3, 6],
-    "safe_mode_multiplier": 2
+    "comm_wait": [3, 6]
   },
   "paths": {
     "data_dir": "data",
@@ -37,20 +33,16 @@ const defaultsJSON = `{
 // Cfg 总配置。
 type Cfg struct {
 	Browser struct {
-		BrowserPath string     `json:"browser_path"`
-		DebugPort   int        `json:"debug_port"`
-		ProfileDir  string     `json:"profile_dir"`
-		HomeURL     string     `json:"home_url"`
-		NewTabWait  [2]float64 `json:"new_tab_wait"`
+		BrowserPath string `json:"browser_path"`
+		DebugPort   int    `json:"debug_port"`
+		ProfileDir  string `json:"profile_dir"`
+		HomeURL     string `json:"home_url"`
 	} `json:"browser"`
 	Guard struct {
-		HourlySoftLimit    int        `json:"hourly_soft_limit"`
-		UseRealMouse       bool       `json:"use_real_mouse"`
-		PageLoadWait       [2]float64 `json:"page_load_wait"`
-		LightWait          [2]float64 `json:"light_wait"`
-		InputWait          [2]float64 `json:"input_wait"`
-		CommWait           [2]float64 `json:"comm_wait"`
-		SafeModeMultiplier float64    `json:"safe_mode_multiplier"`
+		PageLoadWait [2]float64 `json:"page_load_wait"`
+		LightWait    [2]float64 `json:"light_wait"`
+		InputWait    [2]float64 `json:"input_wait"`
+		CommWait     [2]float64 `json:"comm_wait"`
 	} `json:"guard"`
 	Paths struct {
 		DataDir   string `json:"data_dir"`

@@ -36,7 +36,8 @@ func main() {
 	}
 	capName := os.Args[1]
 	if capName == "--launch-edge" {
-		launchEdge()
+		cfg := loadCfg()
+		launchEdge(cfg, NewLayout(cfg))
 		return
 	}
 

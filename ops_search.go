@@ -56,7 +56,7 @@ func runSearch(b *Browser, g *Guard, l *Layout, c *Cfg, p map[string]interface{}
 			failed, dbg = applyFilters(tab, filters, g)
 		}
 	} else {
-		// 泛池：整页重载到干净搜索页，清掉残留公司框与筛选，保证全池。
+		// 整页重载到干净的搜索页，清除残留的公司输入与筛选条件，保证结果完整。
 		tab = b.openTab(searchURL, "search/getConditionItem")
 		requireState(tab)
 		time.Sleep(1 * time.Second)

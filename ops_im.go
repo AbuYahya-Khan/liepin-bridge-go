@@ -1,10 +1,9 @@
 package main
 
-// ops_im.go：IM 职聊原子动作，移植自 Python im.py。
+// ops_im.go：IM 职聊原子动作。
 // 关键：发送/索要前后按会话真实 cid 硬比对，不是目标人立即停止，杜绝发错窗口。
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -610,5 +609,3 @@ func runEngage(b *Browser, g *Guard, l *Layout, c *Cfg, p map[string]interface{}
 		"wechat": rWx, "wechat_msg": mWx,
 	}
 }
-
-var _ = json.Marshal

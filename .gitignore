@@ -13,7 +13,11 @@ build_err.txt
 debug.txt
 out.txt
 
-# 编辑器 / 系统
+# 本地配置覆盖（可能包含个人路径或端口）
+local.settings.json
+
+# 工作区本地数据与编辑器 / 系统文件
+.workbuddy/
 .idea/
 .vscode/
 .DS_Store

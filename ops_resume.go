@@ -1,7 +1,6 @@
 package main
 
 // ops_resume.go：简历抓取（含现居/期望城市）与附件简历 PDF 下载。
-// 移植自 Python resume.py。
 
 import (
 	"encoding/base64"
@@ -33,7 +32,7 @@ func runResume(b *Browser, g *Guard, l *Layout, c *Cfg, p map[string]interface{}
 	return grabResume(tab, g)
 }
 
-// grabResume 模拟阅读滚动后抓取简历，返回字段 map。
+// grabResume 分段滚动阅读后抓取简历，返回字段 map。
 func grabResume(tab *Tab, g *Guard) map[string]interface{} {
 	simulateReading(tab, g)
 	fullText := tab.Str(`return document.body.innerText || "";`)
@@ -42,8 +41,8 @@ func grabResume(tab *Tab, g *Guard) map[string]interface{} {
 	work := section(fullText, "工作经历")
 	intent := section(fullText, "求职意向")
 	top := fullText
-	if len(top) > 900 {
-		top = top[:900]
+	if r := []rune(top); len(r) > 900 {
+		top = string(r[:900])
 	}
 
 	name := tab.Str(`
@@ -257,7 +256,11 @@ loop:
 		emit(false, nil, "响应无 accessPath", 1)
 	}
 
-	target := filepath.Join(dlDir, fname)
+	target, err := safeDownloadPath(dlDir, fname)
+	if err != nil {
+		emit(false, nil, "附件文件名非法: "+err.Error(), 1)
+	}
+	fname = filepath.Base(target)
 	if fi, err := os.Stat(target); err == nil && fi.Size() > 0 {
 		return map[string]interface{}{
 			"name": fname, "size": fi.Size(), "cached": true,

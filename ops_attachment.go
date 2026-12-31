@@ -1,13 +1,14 @@
 package main
 
-// ops_attachment.go：职聊回传简历（附件卡片）收集，移植自 Python attachment.py。
-// 只读 + 下载，不发消息、不花猎币。
+// ops_attachment.go：职聊回传简历（附件卡片）收集。
+// 只读 + 下载，不发消息，不触发非必要的平台操作。
 
 import (
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -170,7 +171,11 @@ func downloadCard(b *Browser, im *Tab, dlDir string) map[string]interface{} {
 		fname = fmt.Sprintf("回传简历_%d.pdf", time.Now().Unix())
 	}
 
-	target := joinPath(dlDir, fname)
+	target, err := safeDownloadPath(dlDir, fname)
+	if err != nil {
+		return map[string]interface{}{"error": "文件名非法: " + err.Error()}
+	}
+	fname = filepath.Base(target)
 	if fi, err := os.Stat(target); err == nil && fi.Size() > 0 {
 		return map[string]interface{}{"name": fname, "size": fi.Size(), "cached": true}
 	}
@@ -212,7 +217,43 @@ func sessionKey(head string) string {
 	return strings.TrimSpace(head)
 }
 
-func joinPath(dir, name string) string {
-	return strings.ReplaceAll(dir, "/", string(os.PathSeparator)) +
-		string(os.PathSeparator) + name
+var unsafeFilenameChars = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]`)
+
+// sanitizeFilename 取纯文件名并移除路径分隔符、非法字符与首尾的点/空格。
+func sanitizeFilename(name string) string {
+	name = strings.TrimSpace(name)
+	name = strings.ReplaceAll(name, "\\", "/")
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	name = unsafeFilenameChars.ReplaceAllString(name, "_")
+	name = strings.Trim(name, ". ")
+	if name == "" {
+		return ""
+	}
+	r := []rune(name)
+	if len(r) > 120 {
+		ext := filepath.Ext(name)
+		baseLen := 120 - len([]rune(ext))
+		if baseLen < 1 {
+			baseLen = 1
+		}
+		name = string(r[:baseLen]) + ext
+	}
+	return name
+}
+
+// safeDownloadPath 在 dir 内生成下载目标路径；文件名非法或越界时返回错误。
+func safeDownloadPath(dir, name string) (string, error) {
+	clean := sanitizeFilename(name)
+	if clean == "" {
+		return "", fmt.Errorf("文件名为空")
+	}
+	target := filepath.Join(dir, clean)
+	rel, err := filepath.Rel(dir, target)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("文件名越界")
+	}
+	return target, nil
 }

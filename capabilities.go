@@ -1,6 +1,6 @@
 package main
 
-// capabilities.go：能力自描述，移植自 Python build_registry。
+// capabilities.go：能力自描述。
 
 // runCapabilities 返回全部能力的描述。
 func runCapabilities(b *Browser, g *Guard, l *Layout, c *Cfg, p map[string]interface{}) interface{} {

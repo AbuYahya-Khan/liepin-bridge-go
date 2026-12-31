@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-// Result 与 Python 版契约一致。
+// Result 统一输出结构。
 type Result struct {
 	OK    bool        `json:"ok"`
 	Data  interface{} `json:"data,omitempty"`

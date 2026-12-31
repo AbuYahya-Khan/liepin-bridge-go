@@ -1,6 +1,6 @@
-module liepin-bridge-go
+module github.com/AbuYahya-Khan/liepin-bridge-go
 
-go 1.27
+go 1.22
 
 require github.com/gobwas/ws v1.4.0
 

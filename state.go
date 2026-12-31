@@ -1,6 +1,6 @@
 package main
 
-// state.go：当前开聊目标状态（对应 Python 的 data/state/current_chat.json）。
+// state.go：当前开聊目标状态（data/state/current_chat.json）。
 // 用于跨进程记住当前正在触达的候选人，发送/索要必须能对上该身份。
 
 import (

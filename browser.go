@@ -32,7 +32,7 @@ func connectBrowser(port int) *Browser {
 	cl := &http.Client{Timeout: 3 * time.Second}
 	resp, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
 	if err != nil {
-		needHuman("login", fmt.Sprintf("连不上 Edge 调试端口 %d：请先运行 启动浏览器.bat", port))
+		needHuman("login", fmt.Sprintf("连不上 Edge 调试端口 %d：请先运行 liepin-bridge --launch-edge 启动浏览器", port))
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
@@ -122,9 +122,6 @@ func (b *Browser) openTab(targetURL, key string) *Tab {
 	if t := b.pollTab(key, 8*time.Second); t != nil {
 		return b.ready(t)
 	}
-	if tabs := b.listTabs(); len(tabs) > 0 {
-		return b.ready(&tabs[len(tabs)-1])
-	}
 	emit(false, nil, "无法打开标签: "+targetURL, 1)
 	return nil
 }
@@ -169,18 +166,18 @@ func requireState(t *Tab) {
 
 // ---------------- 出错截图
 
-// screenshot 优先对猎聘页截图，写入 data/logs，返回路径；失败返回空串。
+// screenshot 仅对猎聘页截图并写入 data/logs；找不到猎聘页或截图失败时返回空串。
 func (b *Browser) screenshot(l *Layout, name string) string {
-	tabs := b.listTabs()
-	if len(tabs) == 0 {
-		return ""
-	}
-	pick := &tabs[0]
-	for i := range tabs {
-		if strings.Contains(tabs[i].URL, "liepin.com") {
-			pick = &tabs[i]
+	var pick *cdpTab
+	for _, t := range b.listTabs() {
+		if strings.Contains(t.URL, "liepin.com") {
+			tc := t
+			pick = &tc
 			break
 		}
+	}
+	if pick == nil {
+		return ""
 	}
 	tab := dialTab(*pick)
 	fn := filepath.Join(l.Data("logs"), fmt.Sprintf("%s_%d.png", name, time.Now().Unix()))
@@ -204,17 +201,46 @@ func edgePath() string {
 	return "msedge"
 }
 
-func launchEdge() {
-	profileDir := filepath.Join(".", "data", "profiles", "liepin-profile")
-	os.MkdirAll(profileDir, 0755)
-	cmd := exec.Command(edgePath(),
-		"--remote-debugging-port=9333",
+// browserExecutable 优先使用配置中存在的浏览器路径，否则回退到自动探测。
+func browserExecutable(c *Cfg) string {
+	if p := c.Browser.BrowserPath; p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return edgePath()
+}
+
+// launchEdge 按配置启动专用 Edge（仅监听 127.0.0.1 调试端口）并输出一行 JSON。
+func launchEdge(c *Cfg, l *Layout) {
+	port := c.Browser.DebugPort
+	if port <= 0 {
+		port = 9333
+	}
+	profileDir, err := filepath.Abs(l.Data(c.Browser.ProfileDir))
+	if err != nil {
+		emit(false, nil, "解析 Edge profile 目录失败: "+err.Error(), 1)
+	}
+	home := c.Browser.HomeURL
+	if home == "" {
+		home = "https://h.liepin.com"
+	}
+	browser := browserExecutable(c)
+	cmd := exec.Command(browser,
+		fmt.Sprintf("--remote-debugging-port=%d", port),
+		"--remote-debugging-address=127.0.0.1",
 		"--user-data-dir="+profileDir,
 		"--no-first-run",
 		"--no-default-browser-check",
-		"https://h.liepin.com")
+		home)
 	if err := cmd.Start(); err != nil {
 		emit(false, nil, "启动 Edge 失败: "+err.Error(), 1)
 	}
-	fmt.Println("Edge started on port 9333")
+	_ = cmd.Process.Release()
+	emit(true, map[string]interface{}{
+		"launched":    true,
+		"port":        port,
+		"profile_dir": profileDir,
+		"browser":     browser,
+	}, "", 0)
 }
